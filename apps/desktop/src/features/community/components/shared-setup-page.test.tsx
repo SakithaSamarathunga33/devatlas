@@ -4,11 +4,11 @@ import { MemoryRouter, Route, Routes } from "react-router";
 import { describe, expect, it, vi } from "vitest";
 
 import { AppProviders } from "@/app/providers/app-providers";
-import type { SharedSetup } from "@/types/agent-setups.types";
+import type { SetupEntry, SharedSetup } from "@/types/agent-setups.types";
 import type { CommunityUser } from "@/types/community.types";
 
 import { LIBRARY, OWNER_ID, USER } from "./community.test-data";
-import { SETUP } from "./setup.test-data";
+import { HALLMARK, SETUP } from "./setup.test-data";
 import { SharedSetupPage } from "./shared-setup-page";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(), isTauri: () => true }));
@@ -64,6 +64,31 @@ describe("Shared agent setup", () => {
         "codex mcp add github -- npx -y @modelcontextprotocol/server-github",
       );
     });
+  });
+
+  it("folds items that share one repository into a group", async () => {
+    const fromRepo = (name: string): SetupEntry => ({
+      ...HALLMARK,
+      name,
+      key: `skill:${name}`,
+      source: { type: "github", id: "emilkowalski/skills" },
+      install: [{ tool: null, command: `npx skills add emilkowalski/skills --skill ${name}` }],
+    });
+    renderPage(USER, {
+      ...SETUP,
+      skillCount: 3,
+      items: [fromRepo("animate"), fromRepo("gestures"), HALLMARK],
+    });
+
+    const trigger = await screen.findByRole("button", { name: /emilkowalski\/skills/ });
+    expect(trigger).toHaveTextContent("2 skills");
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByText("npx skills add nutlope/hallmark --skill hallmark")).toBeVisible();
+
+    // Folded rows stay in the DOM, hidden by CSS that jsdom doesn't apply.
+    fireEvent.click(trigger);
+    expect(trigger).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText("npx skills add emilkowalski/skills --skill gestures")).toBeVisible();
   });
 
   it("lets someone else report it", async () => {

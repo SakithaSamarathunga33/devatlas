@@ -20,7 +20,7 @@ import { setupKinds, type SetupEntry } from "@/types/agent-setups.types";
 import { setupsQueryKey, useDetectedSetup, useSharedSetup } from "../hooks/use-agent-setups";
 import { useCommunitySession } from "../hooks/use-community";
 import { errorMessage } from "../error-message";
-import { KIND_LABELS, TOOL_LABELS, sourceLabel } from "../setup-labels";
+import { KIND_LABELS, TOOL_LABELS, bySource, sourceLabel } from "../setup-labels";
 import { GithubSignIn } from "./community-account";
 
 /** The server's limits. */
@@ -32,24 +32,6 @@ function itemDescription(entry: SetupEntry): string {
   const tools = entry.tools.map((tool) => TOOL_LABELS[tool]).join(" · ");
   const where = `${sourceLabel(entry)} · ${tools}`;
   return entry.description === null ? where : `${entry.description} — ${where}`;
-}
-
-/** Splits a kind's items into groups that share one source (a repo of skills) and the rest. */
-function bySource(entries: SetupEntry[]): {
-  repos: [SetupEntry, ...SetupEntry[]][];
-  singles: SetupEntry[];
-} {
-  const groups = new Map<string, [SetupEntry, ...SetupEntry[]]>();
-  for (const entry of entries) {
-    const id = entry.source === null ? entry.key : `${entry.source.type}:${entry.source.id}`;
-    const group = groups.get(id);
-    groups.set(id, group === undefined ? [entry] : [...group, entry]);
-  }
-  const all = [...groups.values()];
-  return {
-    repos: all.filter((group) => group.length > 1),
-    singles: all.filter((group) => group.length === 1).flat(),
-  };
 }
 
 interface PickProps {
@@ -93,7 +75,7 @@ function SourceGroup({
   const name = first.source?.id ?? first.name;
   const keys = entries.map((entry) => entry.key);
   const ticked = keys.filter((key) => chosen.includes(key)).length;
-  const kind = KIND_LABELS[first.kind].many.toLowerCase();
+  const kind = KIND_LABELS[first.kind].few;
   let value: boolean | "indeterminate" = "indeterminate";
   if (ticked === 0) value = false;
   else if (ticked === keys.length) value = true;

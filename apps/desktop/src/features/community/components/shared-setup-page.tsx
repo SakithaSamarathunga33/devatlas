@@ -1,5 +1,6 @@
 import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
+import { Collapsible } from "@astryxdesign/core/Collapsible";
 import { EmptyState } from "@astryxdesign/core/EmptyState";
 import { Heading } from "@astryxdesign/core/Heading";
 import { HStack } from "@astryxdesign/core/HStack";
@@ -24,7 +25,7 @@ import { setupKinds, type SetupEntry, type SharedSetup } from "@/types/agent-set
 import { setupQueryKey, useSharedSetup } from "../hooks/use-agent-setups";
 import { useCommunitySession } from "../hooks/use-community";
 import { errorMessage } from "../error-message";
-import { KIND_LABELS, TOOL_LABELS, setupCounts, sourceLabel } from "../setup-labels";
+import { KIND_LABELS, TOOL_LABELS, bySource, setupCounts, sourceLabel } from "../setup-labels";
 import { ReportDialog, UnshareDialog } from "./collection-dialogs";
 import { OwnerAvatar } from "./community-account";
 import { CommunitySignInGate } from "./community-sign-in-gate";
@@ -84,8 +85,19 @@ function InstallCommands({ entry }: { entry: SetupEntry }) {
   );
 }
 
-function SetupItemRow({ entry, isSaved }: { entry: SetupEntry; isSaved: boolean }) {
-  const tools = entry.tools.map((tool) => TOOL_LABELS[tool]).join(" · ");
+function toolNames(entries: SetupEntry[]): string {
+  const tools = new Set(entries.flatMap((entry) => entry.tools));
+  return [...tools].map((tool) => TOOL_LABELS[tool]).join(" · ");
+}
+
+interface RowProps {
+  entry: SetupEntry;
+  isSaved: boolean;
+  /** In a source group, whose header already names the source and the agents. */
+  isGrouped: boolean;
+}
+
+function SetupItemRow({ entry, isSaved, isGrouped }: RowProps) {
   return (
     <ListItem
       label={
@@ -100,9 +112,11 @@ function SetupItemRow({ entry, isSaved }: { entry: SetupEntry; isSaved: boolean 
               {entry.description}
             </Text>
           )}
-          <Text type="supporting" size="xsm">
-            {sourceLabel(entry)} · {tools}
-          </Text>
+          {!isGrouped && (
+            <Text type="supporting" size="xsm">
+              {sourceLabel(entry)} · {toolNames([entry])}
+            </Text>
+          )}
           <InstallCommands entry={entry} />
         </VStack>
       }
@@ -119,11 +133,71 @@ function SetupItemRow({ entry, isSaved }: { entry: SetupEntry; isSaved: boolean 
   );
 }
 
+interface ItemListProps {
+  entries: SetupEntry[];
+  isSaved: (entry: SetupEntry) => boolean;
+  isGrouped: boolean;
+}
+
+function ItemList({ entries, isSaved, isGrouped }: ItemListProps) {
+  return (
+    <List hasDividers density="compact">
+      {entries.map((entry) => (
+        <SetupItemRow
+          key={entry.key}
+          entry={entry}
+          isSaved={isSaved(entry)}
+          isGrouped={isGrouped}
+        />
+      ))}
+    </List>
+  );
+}
+
+/** One kind's items: those from a shared repository fold into one row each, the rest list below. */
+function KindSection({ entries, isSaved }: Omit<ItemListProps, "isGrouped">) {
+  const { repos, singles } = bySource(entries);
+  const [first] = entries;
+  if (first === undefined) return null;
+  const kind = KIND_LABELS[first.kind];
+  return (
+    <VStack gap={2}>
+      <Heading level={4} accessibilityLevel={2}>
+        {`${kind.many} (${String(entries.length)})`}
+      </Heading>
+      {repos.map((group) => (
+        <Collapsible
+          key={group[0].key}
+          defaultIsOpen={false}
+          chevronPosition="start"
+          trigger={
+            <HStack gap={2} vAlign="center" className="min-w-0">
+              <Text weight="medium" maxLines={1}>
+                {group[0].source?.id ?? group[0].name}
+              </Text>
+              <Text type="supporting" size="sm" maxLines={1}>
+                {`${String(group.length)} ${kind.few} · ${toolNames(group)}`}
+              </Text>
+            </HStack>
+          }
+        >
+          <div className="pl-7">
+            <ItemList entries={group} isSaved={isSaved} isGrouped />
+          </div>
+        </Collapsible>
+      ))}
+      {singles.length > 0 && <ItemList entries={singles} isSaved={isSaved} isGrouped={false} />}
+    </VStack>
+  );
+}
+
 function SetupView({ setup }: { setup: SharedSetup }) {
   const session = useCommunitySession();
   const library = useLibrary();
   const [dialog, setDialog] = useState<"report" | "unshare" | "edit" | null>(null);
   const savedIds = new Set(library.data?.resources.map((resource) => resource.id.toLowerCase()));
+  const isSaved = (entry: SetupEntry) =>
+    entry.link !== null && savedIds.has(entry.link.libraryId.toLowerCase());
   const user = session.data ?? null;
   const isOwner = user !== null && user.id === setup.owner.id;
   const close = () => {
@@ -190,26 +264,13 @@ function SetupView({ setup }: { setup: SharedSetup }) {
       {setup.items.length === 0 && (
         <EmptyState headingLevel={2} title="This setup has nothing in it." />
       )}
-      {setupKinds.map((kind) => {
-        const entries = setup.items.filter((entry) => entry.kind === kind);
-        if (entries.length === 0) return null;
-        return (
-          <VStack key={kind} gap={2}>
-            <Heading level={4} accessibilityLevel={2}>
-              {`${KIND_LABELS[kind].many} (${String(entries.length)})`}
-            </Heading>
-            <List hasDividers>
-              {entries.map((entry) => (
-                <SetupItemRow
-                  key={entry.key}
-                  entry={entry}
-                  isSaved={entry.link !== null && savedIds.has(entry.link.libraryId.toLowerCase())}
-                />
-              ))}
-            </List>
-          </VStack>
-        );
-      })}
+      {setupKinds.map((kind) => (
+        <KindSection
+          key={kind}
+          entries={setup.items.filter((entry) => entry.kind === kind)}
+          isSaved={isSaved}
+        />
+      ))}
 
       {dialog === "report" && (
         <ReportDialog
